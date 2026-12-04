@@ -11,11 +11,17 @@ from typing import BinaryIO
 from pytoolbox.errors import OperationError
 from pytoolbox.state import state_dir
 
-_LOCK_CONFLICT_ERRNOS = frozenset(
-    code
-    for name in ("EACCES", "EAGAIN", "EWOULDBLOCK", "EDEADLK", "EDEADLOCK")
-    if (code := getattr(errno, name, None)) is not None
-)
+
+def _build_lock_conflict_errnos() -> frozenset[int]:
+    errnos: list[int] = []
+    for name in ("EACCES", "EAGAIN", "EWOULDBLOCK", "EDEADLK", "EDEADLOCK"):
+        code = getattr(errno, name, None)
+        if code is not None:
+            errnos.append(code)
+    return frozenset(errnos)
+
+
+_LOCK_CONFLICT_ERRNOS = _build_lock_conflict_errnos()
 
 _OS_ERROR_REASONS: dict[int, str] = {
     errno.EACCES: "access is denied",

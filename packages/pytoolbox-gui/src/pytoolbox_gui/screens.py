@@ -117,7 +117,7 @@ def close_workers() -> None:
     _regex_worker.close()
 
 
-type Form = Mapping[str, Sequence[str]]
+Form = Mapping[str, Sequence[str]]
 """Form fields by name. A field can repeat, so each maps to its values."""
 
 
