@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Solid handle (thick silhouette) -->
+  <path d="M22 18v-4a6 6 0 0 1 6-6h8a6 6 0 0 1 6 6v4h-6v-3a1.5 1.5 0 0 0-1.5-1.5h-5A1.5 1.5 0 0 0 28 15v3h-6z" fill="#60a5fa"/>
+  <!-- Lower body (rich blue solid fill) -->
+  <rect x="4" y="26" width="56" height="30" rx="7" fill="#2563eb"/>
+  <!-- Upper lid (bright sky-blue solid fill, overlapping cleanly) -->
+  <rect x="4" y="17" width="56" height="17" rx="6" fill="#38bdf8"/>
+  <!-- Subtle dark seam between lid and body for crisp separation at 16px/24px -->
+  <rect x="4" y="32" width="56" height="3" fill="#1e40af"/>
+  <!-- Bold white center latch (solid fill) -->
+  <rect x="25" y="27" width="14" height="12" rx="3" fill="#ffffff"/>
+</svg>

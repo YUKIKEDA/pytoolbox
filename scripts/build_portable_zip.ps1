@@ -20,8 +20,11 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $OutPath = Join-Path $RepoRoot $OutputDir
 $StageRoot = Join-Path $OutPath "stage"
 $AppDir = Join-Path $StageRoot "pytoolbox"
+$RuntimeDir = Join-Path $AppDir "runtime"
 $WheelDir = Join-Path $StageRoot "wheels"
 $SmokeStateDir = Join-Path $StageRoot "smoke-state"
+$PortableAssetsDir = Join-Path $PSScriptRoot "portable"
+$LauncherSrc = Join-Path $PSScriptRoot "portable_launcher.py"
 $EmbedZipName = "python-$PythonVersion-embed-amd64.zip"
 $EmbedZipPath = Join-Path $StageRoot $EmbedZipName
 $EmbedUrl = "https://www.python.org/ftp/python/$PythonVersion/$EmbedZipName"
@@ -30,20 +33,20 @@ $ArchivePath = Join-Path $OutPath $ArchiveName
 if (Test-Path $StageRoot) {
     Remove-Item -Recurse -Force $StageRoot
 }
-New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
+New-Item -ItemType Directory -Force -Path $RuntimeDir | Out-Null
 New-Item -ItemType Directory -Force -Path $WheelDir | Out-Null
 
 Write-Host "Downloading Windows Embeddable Python $PythonVersion..."
 Invoke-WebRequest -Uri $EmbedUrl -OutFile $EmbedZipPath
 
-Write-Host "Extracting Embeddable Python..."
-Expand-Archive -Path $EmbedZipPath -DestinationPath $AppDir -Force
+Write-Host "Extracting Embeddable Python into runtime\..."
+Expand-Archive -Path $EmbedZipPath -DestinationPath $RuntimeDir -Force
 Remove-Item -Force $EmbedZipPath
 
 # Enable site-packages in python312._pth
-$PthFile = Get-ChildItem -Path $AppDir -Filter "python*._pth" | Select-Object -First 1
+$PthFile = Get-ChildItem -Path $RuntimeDir -Filter "python*._pth" | Select-Object -First 1
 if (-not $PthFile) {
-    throw "Could not find python*._pth in $AppDir"
+    throw "Could not find python*._pth in $RuntimeDir"
 }
 $PthLines = Get-Content -Path $PthFile.FullName
 $UpdatedLines = $PthLines | ForEach-Object {
@@ -54,7 +57,7 @@ if ($UpdatedLines -notcontains "Lib\site-packages") {
 }
 Set-Content -Path $PthFile.FullName -Value $UpdatedLines -Encoding ASCII
 
-$SitePackages = Join-Path $AppDir "Lib\site-packages"
+$SitePackages = Join-Path $RuntimeDir "Lib\site-packages"
 New-Item -ItemType Directory -Force -Path $SitePackages | Out-Null
 
 Write-Host "Building wheels for pytoolbox and pytoolbox-gui..."
@@ -107,43 +110,10 @@ if ($Obfuscate) {
     }
 }
 
-# Launcher batch files (invoke via -c so .pyd entrypoints work reliably; run() takes 0 args)
-$CliBatPath = Join-Path $AppDir "pytoolbox.bat"
-$CliBat = @"
-@echo off
-setlocal
-if not defined PYTOOLBOX_STATE_DIR set "PYTOOLBOX_STATE_DIR=%~dp0state"
-"%~dp0python.exe" -c "from pytoolbox.cli import run; raise SystemExit(run())" %*
-exit /b %ERRORLEVEL%
-"@
-Set-Content -Path $CliBatPath -Value $CliBat -Encoding ASCII
-
-$GuiBatPath = Join-Path $AppDir "pytoolbox-gui.bat"
-$GuiBat = @"
-@echo off
-setlocal
-if not defined PYTOOLBOX_STATE_DIR set "PYTOOLBOX_STATE_DIR=%~dp0state"
-"%~dp0python.exe" -c "import sys; from pytoolbox.cli import run; sys.argv = [sys.argv[0], 'gui', *sys.argv[1:]]; raise SystemExit(run())" %*
-exit /b %ERRORLEVEL%
-"@
-Set-Content -Path $GuiBatPath -Value $GuiBat -Encoding ASCII
-
-$VariantLabel = if ($Obfuscate) { "Obfuscated (Cython)" } else { "Standard" }
-$ReadmeTxt = @"
-pytoolbox Portable (Windows x64 - $VariantLabel)
-================================================
-
-1. CLI usage:
-   pytoolbox.bat list
-   pytoolbox.bat --help
-
-2. Web GUI usage:
-   Double-click pytoolbox-gui.bat (or run it from a terminal).
-
-Locks and execution history are stored in the local "state" folder next to the
-launcher unless PYTOOLBOX_STATE_DIR is already set in your environment.
-"@
-Set-Content -Path (Join-Path $AppDir "README.txt") -Value $ReadmeTxt -Encoding UTF8
+Write-Host "Copying launcher and portable assets..."
+$LauncherDest = Join-Path $RuntimeDir "_portable_launcher.py"
+Copy-Item -Path $LauncherSrc -Destination $LauncherDest -Force
+Copy-Item -Path (Join-Path $PortableAssetsDir "*") -Destination $AppDir -Force
 
 # --- Verification checks before creating ZIP ---
 Write-Host "Verifying staged package contents..."
@@ -180,6 +150,7 @@ if ($Obfuscate) {
 }
 
 Write-Host "Running smoke tests on staged launchers..."
+$CliBatPath = Join-Path $AppDir "pytoolbox.bat"
 $PrevStateDir = $env:PYTOOLBOX_STATE_DIR
 try {
     $env:PYTOOLBOX_STATE_DIR = $SmokeStateDir
@@ -194,7 +165,12 @@ try {
         throw "Smoke test failed: pytoolbox.bat --help exited with $LASTEXITCODE"
     }
 
-    $EmbeddedPython = Join-Path $AppDir "python.exe"
+    $EmbeddedPython = Join-Path $RuntimeDir "python.exe"
+    & $EmbeddedPython -m py_compile $LauncherDest
+    if ($LASTEXITCODE -ne 0) {
+        throw "Smoke test failed: _portable_launcher.py failed syntax check"
+    }
+
     & $EmbeddedPython -c "from pytoolbox_gui.server import create_app; app = create_app(); assert app is not None"
     if ($LASTEXITCODE -ne 0) {
         throw "Smoke test failed: pytoolbox_gui.server.create_app() failed with $LASTEXITCODE"
