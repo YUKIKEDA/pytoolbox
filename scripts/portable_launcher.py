@@ -1,17 +1,21 @@
-"""Portable GUI launcher with single-instance lock, isolated --app window, and cleanup."""
+"""Portable GUI launcher with single-instance lock, in-process server, and --app window."""
 
 from __future__ import annotations
 
 import contextlib
-import http.client
 import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 from pathlib import Path
 from typing import BinaryIO
+
+import uvicorn
+
+from pytoolbox_gui.server import create_app
 
 if sys.platform == "win32":
     import msvcrt
@@ -70,39 +74,30 @@ def _find_browser() -> Path | None:
 def _pick_free_port(preferred: int = 8000) -> int:
     """Return ``preferred`` if available on localhost, otherwise an ephemeral free port."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        if sock.connect_ex(("127.0.0.1", preferred)) != 0:
-            try:
-                sock.bind(("127.0.0.1", preferred))
-            except OSError:
-                pass
-            else:
-                return preferred
+        try:
+            sock.bind(("127.0.0.1", preferred))
+        except OSError:
+            pass
+        else:
+            return preferred
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
 
 
 def _wait_for_server(
-    port: int, server_proc: subprocess.Popen[bytes], timeout: float = 20.0
+    server: uvicorn.Server, server_thread: threading.Thread, port: int, timeout: float = 20.0
 ) -> None:
-    """Poll ``127.0.0.1:<port>`` until the GUI server responds or exits."""
+    """Wait until the in-process Uvicorn server is listening or fails."""
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if server_proc.poll() is not None:
-            msg = f"GUI server exited unexpectedly with code {server_proc.returncode}"
+    while not server.started:
+        if not server_thread.is_alive():
+            msg = "GUI server exited before starting."
             raise RuntimeError(msg)
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.0)
-        try:
-            conn.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
-            resp = conn.getresponse()
-            if resp.status < 400:
-                return
-        except OSError:
-            time.sleep(0.2)
-        finally:
-            conn.close()
-    msg = f"GUI server did not respond at http://127.0.0.1:{port} within {timeout}s"
-    raise TimeoutError(msg)
+        if time.monotonic() >= deadline:
+            msg = f"GUI server did not start at http://127.0.0.1:{port} within {timeout}s"
+            raise TimeoutError(msg)
+        time.sleep(0.05)
 
 
 def _launch_app_window(
@@ -129,7 +124,8 @@ def _launch_app_window(
 
 
 def main() -> int:
-    """Run the portable GUI lifecycle (single-instance lock, server, and app window)."""
+    """Run the portable GUI lifecycle in a single Python process."""
+    t_main = time.perf_counter()
     app_root = Path(__file__).resolve().parent.parent
     state_root = Path(os.environ.get("PYTOOLBOX_STATE_DIR") or (app_root / "state"))
     state_root.mkdir(parents=True, exist_ok=True)
@@ -154,41 +150,60 @@ def main() -> int:
     url = f"http://127.0.0.1:{port}"
     url_path.write_text(url, encoding="utf-8")
 
-    server_code = (
-        "import uvicorn; "
-        "from pytoolbox_gui.server import create_app; "
-        f"uvicorn.run(create_app(port={port}), host='127.0.0.1', port={port}, log_level='warning')"
+    saved_stdout = sys.stdout
+    saved_stderr = sys.stderr
+    log_handle = log_path.open("a", encoding="utf-8") if sys.stdout is None else None
+    if log_handle is not None:
+        sys.stdout = log_handle
+        sys.stderr = log_handle
+
+    t_before_app = time.perf_counter()
+    app = create_app(port=port)
+    t_after_app = time.perf_counter()
+
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
     )
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-    headless = sys.stdout is None
-    log_handle = log_path.open("a", encoding="utf-8") if headless else None
-    server_proc = subprocess.Popen(  # noqa: S603 - fixed sys.executable and internal server snippet
-        [sys.executable, "-c", server_code],
-        stdin=subprocess.DEVNULL if headless else None,
-        stdout=log_handle,
-        stderr=subprocess.STDOUT if headless else None,
-        creationflags=creationflags,
-    )
+    server = uvicorn.Server(config)
+    server_thread = threading.Thread(target=server.run, daemon=True)
+    server_thread.start()
 
     try:
-        _wait_for_server(port, server_proc)
-        _write_line(f"pytoolbox Web GUI running at {url}")
+        _wait_for_server(server, server_thread, port)
+        t_server_ready = time.perf_counter()
         browser_proc = _launch_app_window(_find_browser(), url, profile_dir)
+        t_browser_spawn = time.perf_counter()
+
+        timing_msg = (
+            f"[timing] pre_app={(t_before_app - t_main) * 1000:.0f}ms "
+            f"create_app={(t_after_app - t_before_app) * 1000:.0f}ms "
+            f"server_listen={(t_server_ready - t_after_app) * 1000:.0f}ms "
+            f"browser_spawn={(t_browser_spawn - t_server_ready) * 1000:.0f}ms "
+            f"total_in_main={(t_browser_spawn - t_main) * 1000:.0f}ms"
+        )
+        _write_line(f"pytoolbox Web GUI running at {url}")
+        _write_line(timing_msg)
+        if log_handle is None:
+            with log_path.open("a", encoding="utf-8") as dbg_log:
+                dbg_log.write(f"{timing_msg}\n")
+
         if browser_proc is not None:
             _write_line("Close the app window to stop pytoolbox.")
             browser_proc.wait()
         else:
             _write_line("Press Ctrl+C in this window to stop pytoolbox.")
-            server_proc.wait()
+            while server_thread.is_alive():
+                server_thread.join(timeout=0.5)
     except KeyboardInterrupt:
         pass
     finally:
-        if server_proc.poll() is None:
-            server_proc.terminate()
-            try:
-                server_proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                server_proc.kill()
+        server.should_exit = True
+        server_thread.join(timeout=5)
+        sys.stdout = saved_stdout
+        sys.stderr = saved_stderr
         if log_handle is not None:
             log_handle.close()
         url_path.unlink(missing_ok=True)
