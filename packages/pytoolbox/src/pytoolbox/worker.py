@@ -6,9 +6,11 @@ import threading
 from collections.abc import Callable
 from multiprocessing.process import BaseProcess
 from types import TracebackType
-from typing import Any, Protocol, Self
+from typing import Any, Protocol, Self, TypeVar
 
 from pytoolbox.errors import OperationError
+
+_T = TypeVar("_T")
 
 _POLL_SECONDS = 0.05
 """How often a wait without a limit wakes, so Ctrl+C reaches the caller."""
@@ -58,7 +60,7 @@ class Worker:
     ) -> None:
         self.close()
 
-    def call[T](self, function: Callable[[], T], timeout: float | None = None) -> T:
+    def call(self, function: Callable[[], _T], timeout: float | None = None) -> _T:
         """Run a function in the worker process and return its result.
 
         Args:

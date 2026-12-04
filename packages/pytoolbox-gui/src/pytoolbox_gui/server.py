@@ -31,7 +31,7 @@ _PACKAGE = Path(__file__).parent
 _ICONS = _PACKAGE / "static" / "icons"
 _logger = logging.getLogger(__name__)
 
-type Sections = dict[System, dict[str, list[Screen]]]
+Sections = dict[System, dict[str, list[Screen]]]
 """Screens by system, then by category, in sidebar order."""
 
 

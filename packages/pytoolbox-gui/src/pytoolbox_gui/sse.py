@@ -24,11 +24,11 @@ class Report:
     context: Mapping[str, object] = field(default_factory=dict[str, object])
 
 
-type Value = Progress | LogEvent | BatchResult | Report
-type Stream = Callable[[Cancel], Iterator[Value]]
+Value = Progress | LogEvent | BatchResult | Report
+Stream = Callable[[Cancel], Iterator[Value]]
 """Starts the tool with a cancel check and yields what it reports."""
 
-type Event = Value | PytoolboxError
+Event = Value | PytoolboxError
 
 _logger = logging.getLogger(__name__)
 
