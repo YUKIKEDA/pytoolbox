@@ -1,4 +1,4 @@
-r"""Locations for pytoolbox persistent state such as locks and history."""
+"""Locations for pytoolbox persistent state such as locks and history."""
 
 import os
 import sys
@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 _APP_DIR = "pytoolbox"
+_STATE_DIR_ENV = "PYTOOLBOX_STATE_DIR"
 
 
 def state_dir(
@@ -16,7 +17,9 @@ def state_dir(
 ) -> Path:
     r"""Return the per-user state directory for locks and run history.
 
-    Uses ``%LOCALAPPDATA%\pytoolbox`` on Windows (falling back to
+    If ``PYTOOLBOX_STATE_DIR`` is set and non-empty, returns that path directly
+    (useful for portable distributions). Otherwise uses
+    ``%LOCALAPPDATA%\pytoolbox`` on Windows (falling back to
     ``~/AppData/Local/pytoolbox``) and ``$XDG_STATE_HOME/pytoolbox`` elsewhere
     (falling back to ``~/.local/state/pytoolbox``).
 
@@ -30,6 +33,8 @@ def state_dir(
         The state directory path.
     """
     active_env = os.environ if env is None else env
+    if custom_state_dir := active_env.get(_STATE_DIR_ENV):
+        return Path(custom_state_dir)
     active_platform = sys.platform if platform is None else platform
     active_home = Path.home() if home is None else home
     if active_platform == "win32":
