@@ -11,7 +11,7 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, TextIO
 
 import uvicorn
 
@@ -146,32 +146,38 @@ def main() -> int:
         _write_line("pytoolbox appears to be already running.")
         return 1
 
-    port = _pick_free_port(8000)
-    url = f"http://127.0.0.1:{port}"
-    url_path.write_text(url, encoding="utf-8")
-
     saved_stdout = sys.stdout
     saved_stderr = sys.stderr
-    log_handle = log_path.open("a", encoding="utf-8") if sys.stdout is None else None
-    if log_handle is not None:
-        sys.stdout = log_handle
-        sys.stderr = log_handle
-
-    t_before_app = time.perf_counter()
-    app = create_app(port=port)
-    t_after_app = time.perf_counter()
-
-    config = uvicorn.Config(
-        app,
-        host="127.0.0.1",
-        port=port,
-        log_level="warning",
-    )
-    server = uvicorn.Server(config)
-    server_thread = threading.Thread(target=server.run, daemon=True)
-    server_thread.start()
+    log_handle: TextIO | None = None
+    server: uvicorn.Server | None = None
+    server_thread: threading.Thread | None = None
+    url_written = False
 
     try:
+        port = _pick_free_port(8000)
+        url = f"http://127.0.0.1:{port}"
+        url_path.write_text(url, encoding="utf-8")
+        url_written = True
+
+        if sys.stdout is None:
+            log_handle = log_path.open("a", encoding="utf-8")
+            sys.stdout = log_handle
+            sys.stderr = log_handle
+
+        t_before_app = time.perf_counter()
+        app = create_app(port=port)
+        t_after_app = time.perf_counter()
+
+        config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=port,
+            log_level="warning",
+        )
+        server = uvicorn.Server(config)
+        server_thread = threading.Thread(target=server.run, daemon=True)
+        server_thread.start()
+
         _wait_for_server(server, server_thread, port)
         t_server_ready = time.perf_counter()
         browser_proc = _launch_app_window(_find_browser(), url, profile_dir)
@@ -200,13 +206,16 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        server.should_exit = True
-        server_thread.join(timeout=5)
+        if server is not None:
+            server.should_exit = True
+        if server_thread is not None:
+            server_thread.join(timeout=5)
         sys.stdout = saved_stdout
         sys.stderr = saved_stderr
         if log_handle is not None:
             log_handle.close()
-        url_path.unlink(missing_ok=True)
+        if url_written:
+            url_path.unlink(missing_ok=True)
         _unlock(lock_file)
         lock_file.close()
     return 0
