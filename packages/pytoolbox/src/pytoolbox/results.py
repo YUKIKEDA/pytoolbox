@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-type Cancel = Callable[[], bool]
+Cancel = Callable[[], bool]
 """Returns True when the caller wants the call to stop between items."""
 
 
